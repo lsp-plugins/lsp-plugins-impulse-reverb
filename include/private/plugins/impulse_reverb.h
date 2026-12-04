@@ -195,9 +195,9 @@ namespace lsp
                 bool                    has_active_loading_tasks();
                 status_t                load(af_descriptor_t *descr);
                 status_t                reconfigure();
-                void                    process_loading_tasks();
-                void                    process_configuration_tasks();
-                void                    process_gc_events();
+                size_t                  process_loading_tasks();
+                size_t                  process_configuration_tasks();
+                size_t                  process_gc_events();
                 void                    process_listen_events();
                 void                    perform_convolution(size_t samples);
                 void                    output_parameters();
