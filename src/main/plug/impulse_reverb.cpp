@@ -801,21 +801,23 @@ namespace lsp
             return false;
         }
 
-        void impulse_reverb::process_loading_tasks()
+        size_t impulse_reverb::process_loading_tasks()
         {
             // Do nothing with loading while configurator is active
             if (!sConfigurator.idle())
-                return;
+                return 0;
+
+            size_t changes = 0;
 
             for (size_t i=0; i<meta::impulse_reverb_metadata::FILES; ++i)
             {
                 // Get descriptor
-                af_descriptor_t *f  = &vFiles[i];
+                af_descriptor_t * const f   = &vFiles[i];
                 if (f->pFile == NULL)
                     continue;
 
                 // Get related file path
-                plug::path_t *path      = f->pFile->buffer<plug::path_t>();
+                plug::path_t * const path   = f->pFile->buffer<plug::path_t>();
                 if (path == NULL)
                     continue;
 
@@ -827,9 +829,11 @@ namespace lsp
                         lsp_trace("Successfully submitted load task");
                         f->nStatus      = STATUS_LOADING;
                         path->accept();
+                        ++changes;
                     }
                 }
-                else if ((path->accepted()) && (f->sLoader.completed())) // The reload request has been processed
+
+                if ((path->accepted()) && (f->sLoader.completed())) // The reload request has been processed
                 {
                     // Update file status and set re-rendering flag
                     f->nStatus      = f->sLoader.code();
@@ -838,15 +842,20 @@ namespace lsp
                     // Now we surely can commit changes and reset task state
                     path->commit();
                     f->sLoader.reset();
+                    ++changes;
                 }
-            }
+            } // for
+
+            return changes;
         }
 
-        void impulse_reverb::process_configuration_tasks()
+        size_t impulse_reverb::process_configuration_tasks()
         {
             // Do nothing if at least one loader is active
             if (has_active_loading_tasks())
-                return;
+                return 0;
+
+            size_t changes  = 0;
 
             if ((nReconfigReq != nReconfigResp) && (sConfigurator.idle()))
             {
@@ -855,19 +864,21 @@ namespace lsp
                 {
                     nReconfigResp   = nReconfigReq;
                     lsp_trace("Successfully submitted configuration task");
+                    ++changes;
                 }
             }
-            else if (sConfigurator.completed())
+
+            if (sConfigurator.completed())
             {
                 // Update samples
                 for (size_t i=0; i<meta::impulse_reverb_metadata::FILES; ++i)
                 {
-                    af_descriptor_t *f = &vFiles[i];
+                    af_descriptor_t * const f   = &vFiles[i];
 
                     // Bind sample player for each output channel
                     for (size_t j=0; j<2; ++j)
                     {
-                        channel_t *c = &vChannels[j];
+                        channel_t * const c         = &vChannels[j];
                         c->sPlayer.bind(i, f->pProcessed);
                     }
                     f->pProcessed   = NULL;
@@ -877,19 +888,27 @@ namespace lsp
                 // Update convolvers
                 for (size_t i=0; i<meta::impulse_reverb_metadata::CONVOLVERS; ++i)
                 {
-                    convolver_t *c      = &vConvolvers[i];
+                    convolver_t * const c           = &vConvolvers[i];
                     lsp::swap(c->pCurr, c->pSwap);
                 }
 
                 // Reset configurator
                 sConfigurator.reset();
+                ++changes;
             }
+
+            return changes;
         }
 
-        void impulse_reverb::process_gc_events()
+        size_t impulse_reverb::process_gc_events()
         {
+            size_t changes = 0;
+
             if (sGCTask.completed())
+            {
                 sGCTask.reset();
+                ++changes;
+            }
 
             if (sGCTask.idle())
             {
@@ -901,8 +920,13 @@ namespace lsp
                             break;
                 }
                 if (pGCList != NULL)
+                {
                     pExecutor->submit(&sGCTask);
+                    ++changes;
+                }
             }
+
+            return changes;
         }
 
         void impulse_reverb::process_listen_events()
@@ -912,13 +936,13 @@ namespace lsp
 
             for (size_t i=0; i<meta::impulse_reverb_metadata::FILES; ++i)
             {
-                af_descriptor_t *f  = &vFiles[i];
+                af_descriptor_t * const f   = &vFiles[i];
 
                 // Need to start audio preview playback?
                 if (f->sListen.pending())
                 {
                     lsp_trace("Submitted listen toggle");
-                    dspu::Sample *s = vChannels[0].sPlayer.get(i);
+                    dspu::Sample * const s  = vChannels[0].sPlayer.get(i);
                     const size_t n_c = (s != NULL) ? s->channels() : 0;
                     if (n_c > 0)
                     {
@@ -940,7 +964,7 @@ namespace lsp
                 {
                     for (size_t j=0; j<2; ++j)
                     {
-                        channel_t *c = &vChannels[j];
+                        channel_t * const c = &vChannels[j];
                         c->vPlaybacks[i].cancel(fadeout, 0);
                     }
                     f->sStop.commit();
@@ -1069,9 +1093,15 @@ namespace lsp
 
         void impulse_reverb::process(size_t samples)
         {
-            process_loading_tasks();
-            process_configuration_tasks();
-            process_gc_events();
+            size_t changes;
+            do
+            {
+                changes     = 0;
+                changes    += process_loading_tasks();
+                changes    += process_configuration_tasks();
+                changes    += process_gc_events();
+            } while (changes > 0);
+
             process_listen_events();
             perform_convolution(samples);
             output_parameters();
